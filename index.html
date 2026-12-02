@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UART simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bench:#e9edf0;--panel:#fbfcfd;--ink:#17283b;--muted:#566677;--line:#c9d2da;
+--idle:#8aa0b8;--data:#1d4ed8;--start:#d98e04;--parity:#7c3aed;--stop:#0e8a78;--err:#c0392b;
+--sans:"Instrument Sans",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bench);color:var(--ink);font:16px/1.5 var(--sans)}
+header,main{max-width:1200px;margin:0 auto;padding:24px 20px}
+header{padding-bottom:0}
+h1{font-size:2rem;margin:0 0 4px;letter-spacing:-.01em}
+header p{margin:0;color:var(--muted);max-width:60ch}
+main{display:grid;grid-template-columns:280px minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px}
+form{display:grid;gap:14px}
+label{display:grid;gap:4px;font-weight:600;font-size:.9rem}
+input[type=text],select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink)}
+.chk{display:flex;gap:8px;align-items:center;font-weight:400}
+:focus-visible{outline:3px solid var(--data);outline-offset:2px}
+.hint{font-size:.85rem;color:var(--muted);font-weight:400}
+h2{font-size:1.05rem;margin:0 0 8px}
+.meta{display:flex;flex-wrap:wrap;gap:4px 20px;color:var(--muted);font-size:.9rem;margin-bottom:10px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:4px;background:#fff;
+background-image:linear-gradient(var(--line) 1px,transparent 1px);background-size:100% 30px}
+svg{display:block}
+svg path{fill:none;stroke-width:3;stroke-linejoin:round}
+.k-idle{stroke:var(--idle)}.k-data{stroke:var(--data)}.k-start{stroke:var(--start)}.k-parity{stroke:var(--parity)}.k-stop{stroke:var(--stop)}.k-err{stroke:var(--err)}
+.band-start{fill:rgba(217,142,4,.14)}.band-parity{fill:rgba(124,58,237,.12)}.band-stop{fill:rgba(14,138,120,.13)}.band-err{fill:rgba(192,57,43,.16)}
+.dot{fill:var(--ink)}
+svg text{font:12px var(--mono);fill:var(--ink)}
+svg text.ch{font:600 14px var(--mono)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0 0;padding:0;list-style:none;font-size:.85rem}
+.legend i{display:inline-block;width:14px;height:4px;margin-right:6px;vertical-align:middle;border-radius:2px}
+table{width:100%;border-collapse:collapse;font-size:.9rem;margin-top:8px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+td.m{font-family:var(--mono)}
+.bad{color:var(--err);font-weight:600}.ok{color:var(--stop);font-weight:600}
+.wide{grid-column:2}@media(max-width:820px){.wide{grid-column:1}}
+</style>
+</head>
+<body>
+<header>
+  <h1>UART simulator</h1>
+  <p>Type a message and see exactly what travels on the wire: idle high, a low start bit, data least-significant bit first, optional parity, then stop.</p>
+</header>
+<main>
+  <form class="card" id="f" aria-label="Transmitter settings" onsubmit="return false">
+    <label>Message <input type="text" id="msg" value="Hi" maxlength="8" autocomplete="off">
+      <span class="hint">Up to 8 characters. The waveform updates as you type.</span></label>
+    <label>Baud rate
+      <select id="baud"><option>9600</option><option>19200</option><option>57600</option><option selected>115200</option></select></label>
+    <label>Parity
+      <select id="parity"><option value="none">None (8N1)</option><option value="even">Even</option><option value="odd">Odd</option></select></label>
+    <label>Stop bits
+      <select id="stop"><option>1</option><option>2</option></select></label>
+    <label class="chk"><input type="checkbox" id="err"> Break the last stop bit (framing error)</label>
+  </form>
+
+  <section class="card" aria-labelledby="t1">
+    <h2 id="t1">Line signal</h2>
+    <div class="meta" id="meta"></div>
+    <div class="scroll" id="scope" role="img" aria-label="UART waveform"></div>
+    <ul class="legend">
+      <li><i style="background:var(--idle)"></i>Idle</li><li><i style="background:var(--start)"></i>Start bit</li>
+      <li><i style="background:var(--data)"></i>Data bits</li><li><i style="background:var(--parity)"></i>Parity</li>
+      <li><i style="background:var(--stop)"></i>Stop bit</li><li><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px"></span>Receiver sample point</li>
+    </ul>
+  </section>
+
+  <section class="card wide" aria-labelledby="t2">
+    <h2 id="t2">Receiver log</h2>
+    <table id="log"><thead><tr><th>#</th><th>Sent</th><th>Received</th><th>Binary</th><th>Parity</th><th>Stop bit</th><th>Frame time</th></tr></thead><tbody aria-live="polite"></tbody></table>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function build(byte, parity, stop, breakStop) {
+  const bits = [{v:0, k:'start', l:'S'}];
+  let ones = 0;
+  for (let i = 0; i < 8; i++) { const v = (byte >> i) & 1; ones += v; bits.push({v, k:'data', l:'D' + i}); }
+  if (parity !== 'none') bits.push({v: parity === 'even' ? ones % 2 : (ones + 1) % 2, k:'parity', l:'P'});
+  for (let i = 0; i < stop; i++) bits.push({v: breakStop && i === 0 ? 0 : 1, k:'stop', l:'E'});
+  return bits;
+}
+
+function render() {
+  const text = $('#msg').value.slice(0, 8) || 'A';
+  const baud = +$('#baud').value, parity = $('#parity').value, stop = +$('#stop').value, breakLast = $('#err').checked;
+  const bw = 34, hi = 40, lo = 100, H = 150;
+  const bitUs = 1e6 / baud;
+  let x = 0, prev = 1, svg = '', rows = '';
+  const y = v => v ? hi : lo;
+
+  function bit(v, k, l, band) {
+    if (band) svg += `<rect class="band-${band}" x="${x}" y="24" width="${bw}" height="100"/>`;
+    const ya = y(prev), yb = y(v);
+    svg += `<path class="k-${k}" d="M${x},${ya} L${x},${yb} L${x + bw},${yb}"/>`;
+    if (l) svg += `<text x="${x + bw / 2}" y="${H - 12}" text-anchor="middle">${l}</text>`;
+    if (k !== 'idle') svg += `<circle class="dot" cx="${x + bw / 2}" cy="${yb}" r="3"/>`;
+    x += bw; prev = v;
+  }
+
+  [...text].forEach((ch, n) => {
+    const b = ch.charCodeAt(0) & 255;
+    const bits = build(b, parity, stop, breakLast && n === text.length - 1);
+    const x0 = x;
+    bit(1, 'idle', '');
+    bits.forEach(t => {
+      const bad = t.k === 'stop' && !t.v;
+      bit(t.v, bad ? 'err' : t.k, t.l, bad ? 'err' : (t.k === 'start' || t.k === 'parity' || t.k === 'stop') ? t.k : '');
+    });
+    const shown = b >= 32 && b < 127 ? ch : '?';
+    svg += `<text class="ch" x="${x0 + bw + 4}" y="16">${esc(shown)} 0x${b.toString(16).toUpperCase().padStart(2, '0')}</text>`;
+
+    // receiver decode: sample each bit at its midpoint
+    let val = 0, ones = 0;
+    for (let i = 0; i < 8; i++) { val |= bits[1 + i].v << i; ones += bits[1 + i].v; }
+    let pTxt = 'not used';
+    if (parity !== 'none') {
+      const total = ones + bits[9].v;
+      pTxt = (parity === 'even' ? total % 2 === 0 : total % 2 === 1) ? '<span class="ok">ok</span>' : '<span class="bad">error</span>';
+    }
+    const fe = bits.filter(t => t.k === 'stop').some(t => !t.v);
+    rows += `<tr><td>${n + 1}</td><td class="m">${esc(shown)}</td><td class="m">0x${val.toString(16).toUpperCase().padStart(2, '0')}</td>
+      <td class="m">${val.toString(2).padStart(8, '0')}</td><td>${pTxt}</td>
+      <td>${fe ? '<span class="bad">framing error</span>' : '<span class="ok">ok</span>'}</td>
+      <td>${(bits.length * bitUs).toFixed(1)} µs</td></tr>`;
+  });
+  bit(1, 'idle', '');
+
+  $('#scope').innerHTML = `<svg width="${x}" height="${H}" viewBox="0 0 ${x} ${H}" aria-hidden="true">${svg}</svg>`;
+  $('#log tbody').innerHTML = rows;
+  const frameBits = 1 + 8 + (parity !== 'none' ? 1 : 0) + stop;
+  $('#meta').innerHTML = `<span>Bit time: ${bitUs.toFixed(2)} µs</span><span>Bits per frame: ${frameBits}</span>` +
+    `<span>Throughput: ${Math.round(baud * 8 / frameBits)} data bits/s</span>`;
+}
+$('#f').addEventListener('input', render);
+render();
+</script>
+</body>
+</html>
